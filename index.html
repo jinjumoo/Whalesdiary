@@ -832,9 +832,11 @@
 
   /* 에디터: 줄 노트 느낌 */
   textarea{
-    background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 27.5px, #EFE4CF 27.5px, #EFE4CF 28.5px);
+    background-image: linear-gradient(to bottom, transparent 27px, #EFE4CF 27px, #EFE4CF 28px);
+    background-size: 100% 28px;
+    background-repeat: repeat-y;
     background-attachment: local;
-    line-height: 28.5px !important;
+    line-height: 28px !important;
     padding-top: 0 !important;
   }
   .mood-opt{ display:flex; flex-direction:column; align-items:center; gap:2px; }
@@ -1185,7 +1187,7 @@
     </div>
   </header>
   <div class="header-meta">
-    <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.34-f</span></div>
+    <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.34-i</span></div>
     <button class="logout-link" id="logoutBtn">로그아웃</button>
   </div>
 
@@ -1453,6 +1455,8 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
+// 연결이 불안정한 환경(홈 화면 앱·와이파이 전환 등)에서 'unavailable'이 덜 나도록, 연결이 막히면 자동으로 다른 방식(long-polling)으로 전환
+try{ db.settings({ experimentalAutoDetectLongPolling: true, merge: true }); }catch(e){ console.warn(e); }
 try{ db.enablePersistence({ synchronizeTabs: true }).catch(err => { console.warn('오프라인 저장 비활성:', err.code); }); }catch(e){ console.warn(e); }
 const googleProvider = new firebase.auth.GoogleAuthProvider();
 

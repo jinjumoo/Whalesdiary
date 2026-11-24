@@ -1187,7 +1187,7 @@
     </div>
   </header>
   <div class="header-meta">
-    <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.34-i</span></div>
+    <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.35-a</span></div>
     <button class="logout-link" id="logoutBtn">로그아웃</button>
   </div>
 
@@ -1434,11 +1434,13 @@ function fmtDate(dateStr){
   return `${d.getMonth()+1}월 ${d.getDate()}일 (${days[d.getDay()]})`;
 }
 
-function toast(msg){
+let toastTimer = null;
+function toast(msg, ms){
   const t = $('toast');
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(()=> t.classList.remove('show'), 1600);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=> t.classList.remove('show'), ms || 1600);
 }
 
 // ==== Firebase 설정 ====
@@ -1457,7 +1459,8 @@ const auth = firebase.auth();
 const db = firebase.firestore();
 // 연결이 불안정한 환경(홈 화면 앱·와이파이 전환 등)에서 'unavailable'이 덜 나도록, 연결이 막히면 자동으로 다른 방식(long-polling)으로 전환
 try{ db.settings({ experimentalAutoDetectLongPolling: true, merge: true }); }catch(e){ console.warn(e); }
-try{ db.enablePersistence({ synchronizeTabs: true }).catch(err => { console.warn('오프라인 저장 비활성:', err.code); }); }catch(e){ console.warn(e); }
+let persistenceOk = true;   // 오프라인 저장(기기 보관) 사용 가능 여부
+try{ db.enablePersistence({ synchronizeTabs: true }).catch(err => { persistenceOk = false; console.warn('오프라인 저장 비활성:', err.code); }); }catch(e){ persistenceOk = false; console.warn(e); }
 const googleProvider = new firebase.auth.GoogleAuthProvider();
 
 let currentUser = null;
@@ -1490,6 +1493,7 @@ function subscribeEntries(){
   unsubscribeEntries = entriesCollection().onSnapshot({ includeMetadataChanges: true }, (snapshot)=>{
     entries = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
     renderAll();
+    maybeRestoreDraft();
     setSyncStatus(navigator.onLine ? (snapshot.metadata.hasPendingWrites ? '동기화 대기 중…' : '✓ 동기화됨') : '오프라인 · 연결되면 자동 동기화');
   }, (err)=>{
     console.error(err);
@@ -2201,9 +2205,61 @@ function editorSnap(){
   return JSON.stringify([$('entryDate').value, $('entryTitle').value, $('entryBody').value, selectedMood, curTags, curPhoto ? curPhoto.length : 0]);
 }
 // 닫기 버튼: 쓰던 내용이 있으면 한 번 물어본다
+// ===== 자동 임시저장 =====
+// 쓰는 동안 기기(localStorage)에 글을 보관하고, 저장이 끝나면 지운다. 사진은 용량이 커서 제외.
+const DRAFT_ENTRY = 'whale-draft-entry', DRAFT_LOG = 'whale-draft-log:';
+function draftGet(k){ try{ return JSON.parse(localStorage.getItem(k) || 'null'); }catch(e){ return null; } }
+function draftSet(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+function draftDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
+function draftEntryNow(){
+  if(!$('overlay').classList.contains('open')) return;
+  const title = $('entryTitle').value, body = $('entryBody').value;
+  if(!title.trim() && !body.trim()) return draftDel(DRAFT_ENTRY);
+  if(editorSnap() === editorSnapStr) return;        // 바뀐 게 없으면 보관하지 않음
+  draftSet(DRAFT_ENTRY, { id: editingId, date: $('entryDate').value, title, body, mood: selectedMood, tags: curTags, savedAt: Date.now() });
+}
+let draftTimer = null;
+function draftEntryLater(){ clearTimeout(draftTimer); draftTimer = setTimeout(draftEntryNow, 600); }
+['entryTitle', 'entryBody'].forEach(id => $(id).addEventListener('input', draftEntryLater));
+function draftFlush(){
+  clearTimeout(draftTimer); draftEntryNow();
+  const ta = $('tlBody'), ti = $('tlTitle');
+  if(tripSheet && tripSheet.mode === 'log' && ta && ti) draftLogNow();
+}
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') draftFlush(); });
+window.addEventListener('pagehide', draftFlush);
+function draftLogKey(){ return DRAFT_LOG + tripSheet.id + ':' + tripSheet.date; }
+function draftLogNow(){
+  if(!tripSheet || tripSheet.mode !== 'log' || !$('tlBody')) return;
+  const title = $('tlTitle').value, body = $('tlBody').value;
+  if(!title.trim() && !body.trim()) return draftDel(draftLogKey());
+  draftSet(draftLogKey(), { title, body, mood: tripSheet.mood, savedAt: Date.now() });
+}
+let draftLogTimer = null;
+$('tripOverlay').addEventListener('input', (ev) => {
+  if(ev.target.id === 'tlBody' || ev.target.id === 'tlTitle'){ clearTimeout(draftLogTimer); draftLogTimer = setTimeout(draftLogNow, 600); }
+});
+function draftWhen(d){ const t = new Date(d.savedAt || Date.now()); return `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; }
+// 앱을 열 때 한 번: 쓰다 만 일기가 있으면 이어 쓸지 묻는다
+let draftAsked = false;
+function maybeRestoreDraft(){
+  if(draftAsked) return; draftAsked = true;
+  const d = draftGet(DRAFT_ENTRY); if(!d) return;
+  if(!(d.body || '').trim() && !(d.title || '').trim()) return draftDel(DRAFT_ENTRY);
+  setTimeout(() => {
+    const ok = confirm(`쓰던 일기가 있어요 (${draftWhen(d)}에 보관, ${(d.body || '').length}자).\n이어서 쓸까요?\n\n[취소]를 누르면 보관본을 지워요.`);
+    if(!ok) return draftDel(DRAFT_ENTRY);
+    openEditor(d.id && entries.find(x => x.id === d.id) ? d.id : null, d.date);
+    $('entryDate').value = d.date || $('entryDate').value;
+    $('entryTitle').value = d.title || ''; $('entryBody').value = d.body || '';
+    selectedMood = d.mood || selectedMood; curTags = d.tags || curTags;
+    renderMoodPick(); renderCurTags(); updateDateLabel(); updateCharCount(); autoGrowTextarea($('entryBody'));
+  }, 400);
+}
 function requestCloseEditor(){
   if($('overlay').classList.contains('open') && editorSnap() !== editorSnapStr){
     if(!confirm('저장하지 않은 내용이 있어요. 저장하지 않고 닫을까요?')) return;
+    draftDel(DRAFT_ENTRY);      // 일부러 버린 글은 보관하지 않음
   }
   closeEditor();
 }
@@ -2600,6 +2656,16 @@ function openTripLog(tripId, ds){
   const t = tripById(tripId); if(!t) return;
   const l = (t.logs || {})[ds];
   tripSheet = { mode:'log', id:tripId, date:ds, mood: l ? l.mood : 'happy' };
+  const dr = draftGet(draftLogKey());
+  if(dr && ((dr.body || '').trim() || (dr.title || '').trim()) && (dr.body !== (l ? l.body : '') || dr.title !== (l ? l.title : ''))){
+    if(confirm(`쓰던 여행 기록이 있어요 (${draftWhen(dr)}에 보관, ${(dr.body || '').length}자).\n이어서 쓸까요?\n\n[취소]를 누르면 보관본을 지워요.`)){
+      tripSheet.mood = dr.mood || tripSheet.mood;
+      renderTripSheet();
+      $('tlTitle').value = dr.title || ''; $('tlBody').value = dr.body || ''; autoGrowTextarea($('tlBody'));
+      return;
+    }
+    draftDel(draftLogKey());
+  }
   renderTripSheet();
 }
 $('tripOverlay').addEventListener('click', (ev) => {
@@ -2635,6 +2701,7 @@ $('tripOverlay').addEventListener('click', (ev) => {
     const title = $('tlTitle').value.trim(), body = $('tlBody').value.trim();
     if(!title && !body){ toast('내용을 입력해주세요'); return; }
     const mood = tripSheet.mood || 'happy';
+    draftDel(draftLogKey());
     tripSheet = null; renderTripSheet();
     return saveTrip({ ...t, logs: { ...t.logs, [ds]: { title, body, mood, updatedAt: Date.now() } } });
   }
@@ -3062,26 +3129,31 @@ $('saveBtn').onclick = async () => {
     createdAt: editingId ? (entries.find(x=>x.id===editingId)?.createdAt || Date.now()) : Date.now()
   };
 
-  try{
-    await entriesCollection().doc(id).set(data);
-    closeEditor();
-    toast('저장되었어요 🌼');
-  }catch(err){
+  // Firestore 한 문서는 1MB 제한 — 사진이 크면 서버가 거절하므로 미리 알려준다
+  if(JSON.stringify(data).length > 950000){ toast('사진이 너무 커서 저장할 수 없어요. 사진을 빼거나 다른 사진으로 바꿔주세요'); return; }
+  const offline = !navigator.onLine;
+  if(offline && !persistenceOk){ toast('오프라인이라 저장할 수 없어요. 연결 후 다시 눌러주세요'); return; }
+  // 저장은 먼저 기기에 반영되고 서버에는 연결되는 대로 올라간다.
+  // 서버 응답을 기다리면 연결이 불안정할 때 버튼이 반응 없는 것처럼 멈추므로, 기다리지 않고 바로 닫는다.
+  if(persistenceOk) draftDel(DRAFT_ENTRY);     // 기기에 안전하게 보관됐으니 임시저장본은 지움
+  else draftSet(DRAFT_ENTRY, { id: editingId, date: data.date, title, body, mood: selectedMood, tags: [...curTags], savedAt: Date.now() });
+  entriesCollection().doc(id).set(data).then(() => draftDel(DRAFT_ENTRY)).catch(err => {
     console.error(err);
-    toast('저장에 실패했어요');
-  }
+    draftSet(DRAFT_ENTRY, { id: editingId, date: data.date, title, body, mood: data.mood, tags: data.tags, savedAt: Date.now() });
+    toast('서버 저장 실패: ' + (err.code || err.message || '알 수 없음') + ' — 내용을 복사해 두세요', 5000);
+  });
+  closeEditor();
+  toast(offline ? '저장했어요 · 연결되면 자동으로 동기화돼요 🌼' : '저장되었어요 🌼');
 };
 
 $('deleteBtn').onclick = async () => {
   if(!currentUser || !editingId) return;
-  try{
-    await entriesCollection().doc(editingId).update({ deletedAt: Date.now() });
-    closeEditor();
-    toast('휴지통으로 이동했어요');
-  }catch(err){
+  entriesCollection().doc(editingId).update({ deletedAt: Date.now() }).catch(err => {
     console.error(err);
-    toast('삭제에 실패했어요');
-  }
+    toast('삭제에 실패했어요: ' + (err.code || err.message || '알 수 없음'));
+  });
+  closeEditor();
+  toast('휴지통으로 이동했어요');
 };
 
 function renderTrashLink(){

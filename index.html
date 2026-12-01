@@ -1175,6 +1175,11 @@
   .vs-sw{ display:flex; gap:10px; flex-wrap:wrap; }
   .vs-sw i{ width:28px; height:28px; border-radius:50%; border:1px solid rgba(0,0,0,.1); cursor:pointer; }
   .vs-sw i.on{ outline:2px solid #766C60; outline-offset:2px; }
+  .vs-cols{ display:flex; gap:14px; }
+  .vs-cols > div{ flex:1; }
+  .vs-pick{ position:relative; display:flex; align-items:center; gap:10px; border:1px solid #D9CDBB; border-radius:10px; padding:7px 10px; cursor:pointer; font-size:13px; color:#7A6A53; }
+  .vs-pick i{ width:30px; height:30px; border-radius:8px; border:1px solid rgba(0,0,0,.12); flex:none; }
+  .vs-pick input{ position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; border:none; padding:0; }
   .vs-opt{ display:flex; gap:6px; }
   .vs-opt span{ border:1px solid #D9CDBB; border-radius:7px; padding:5px 12px; font-size:12.5px; cursor:pointer; }
   .vs-opt .on{ background:#FFE3A3; border-color:#BFAF9B; }
@@ -1208,7 +1213,7 @@
       <div class="sub" id="todayLabel">따뜻한 하루를 기록해요</div>
     </div>
     <div class="header-meta">
-      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.36-a</span></div>
+      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.36-c</span></div>
       <button class="logout-link" id="logoutBtn">로그아웃</button>
     </div>
   </header>
@@ -2980,7 +2985,7 @@ function renderHomeLedger(){
 // ===== 이달의 다짐 =====
 const VOW_BG = [['#FFEBB8','#EBD39A'],['#F8DCDC','#E5B9B9'],['#DDEBF3','#9DB8C9'],['#E2EDD9','#B5C9A3'],['#EADFF2','#C9B5D9'],['#FFFBEF','#D9CDBB']];
 const VOW_FG = ['#5a5046','#2F2B27','#B6432E','#3F5A6B','#4A5E3C','#7A4E8C'];
-const VOW_DEF = { bg:'#FFEBB8', fg:'#5a5046', border:'solid', align:'center' };
+const VOW_DEF = { bg:'#FFEBB8', fg:'#5a5046', border:'solid', weight:'normal' };
 let vowData = { months:{} }, unsubscribeVow = null, vowEdit = null;
 function vowRef(){ return db.collection('users').doc(currentUser.uid).collection('meta').doc('vow'); }
 function vowMonth(){ return todayStr().slice(0, 7); }
@@ -2998,8 +3003,10 @@ function subscribeVow(){
     renderVow();
   }, err => console.error(err));
 }
-function vowBorder(v){ const b = (VOW_BG.find(x => x[0] === v.bg) || VOW_BG[0])[1]; return v.border === 'none' ? 'none' : `1.5px ${v.border === 'dashed' ? 'dashed' : 'solid'} ${b}`; }
-function vowStyle(v){ return `background:${v.bg};color:${v.fg};border:${vowBorder(v)};text-align:${v.align === 'left' ? 'left' : 'center'}`; }
+// 직접 고른 배경색은 조금 어둡게 해서 테두리색으로 씀
+function vowDarken(hex, k){ const n = parseInt((hex || '#FFEBB8').slice(1), 16); const f = c => Math.max(0, Math.round(c * k)).toString(16).padStart(2, '0'); return '#' + f(n >> 16) + f((n >> 8) & 255) + f(n & 255); }
+function vowBorder(v){ const f = VOW_BG.find(x => x[0].toLowerCase() === (v.bg || '').toLowerCase()); const b = f ? f[1] : vowDarken(v.bg, .82); return v.border === 'none' ? 'none' : `1.5px ${v.border === 'dashed' ? 'dashed' : 'solid'} ${b}`; }
+function vowStyle(v){ return `background:${v.bg};color:${v.fg};border:${vowBorder(v)};font-weight:${v.weight === 'bold' ? 700 : 400}`; }
 function renderVow(){
   const el = $('vowBox'); if(!el) return;
   const v = vowCur();
@@ -3010,23 +3017,29 @@ function renderVowSheet(){
   const sh = $('vowSheet');
   if(!vowEdit){ sh.style.display = 'none'; sh.innerHTML = ''; return; }
   const v = vowEdit, keep = $('vowIn') ? $('vowIn').value : v.text;
+  // 팔레트에서 직접 고르기: 고른 색이 기본 색이 아니면 그 색으로 표시
+  const pick = (k) => `<label class="vs-pick"><i style="background:${escapeAttr(v[k])}"></i><span>색 고르기</span><input type="color" data-vpick="${k}" value="${escapeAttr(v[k])}"></label>`;
   const opt = (k, val, label) => `<span class="${v[k] === val ? 'on' : ''}" data-vk="${k}" data-vv="${val}">${label}</span>`;
   sh.style.display = 'flex';
   sh.innerHTML = `<div class="vow-sheet"><div class="vs-t">이번 달 다짐</div>
     <input id="vowIn" type="text" maxlength="80" placeholder="예: 하루 한 줄이라도 쓰기" value="${escapeAttr(keep)}">
-    <div class="vs-lab">배경색</div><div class="vs-sw">${VOW_BG.map(([c]) => `<i class="${v.bg === c ? 'on' : ''}" style="background:${c}" data-vk="bg" data-vv="${c}"></i>`).join('')}</div>
-    <div class="vs-lab">글자색</div><div class="vs-sw">${VOW_FG.map(c => `<i class="fg${v.fg === c ? ' on' : ''}" style="background:${c}" data-vk="fg" data-vv="${c}"></i>`).join('')}</div>
+    <div class="vs-cols"><div><div class="vs-lab">배경색</div>${pick('bg')}</div><div><div class="vs-lab">글자색</div>${pick('fg')}</div></div>
+    <div class="vs-lab">글자 굵기</div><div class="vs-opt">${opt('weight','normal','보통')}<span class="${v.weight === 'bold' ? 'on' : ''}" data-vk="weight" data-vv="bold" style="font-weight:700">굵게</span></div>
     <div class="vs-lab">테두리</div><div class="vs-opt">${opt('border','solid','실선')}${opt('border','dashed','점선')}${opt('border','none','없음')}</div>
-    <div class="vs-lab">정렬</div><div class="vs-opt">${opt('align','center','가운데')}${opt('align','left','왼쪽')}</div>
     <div class="vs-lab">미리보기</div><div class="vow-box" id="vowPrev" style="${vowStyle(v)};margin:0">${escapeHtml(keep || '이번 달 다짐')}</div>
     <div class="vs-btns"><button type="button" data-vs="close">취소</button><button type="button" class="ok" data-vs="save">저장</button></div></div>`;
   const inp = $('vowIn');
   inp.addEventListener('input', () => { $('vowPrev').textContent = inp.value || '이번 달 다짐'; });
   inp.addEventListener('keydown', ev => { if(ev.key === 'Enter'){ ev.preventDefault(); vowSave(); } });
+  sh.querySelectorAll('[data-vpick]').forEach(c => {
+    // 고르는 동안은 미리보기만 바꾸고(창이 닫히지 않게), 다 고르면 다시 그림
+    c.addEventListener('input', () => { vowEdit[c.dataset.vpick] = c.value; $('vowPrev').setAttribute('style', vowStyle(vowEdit) + ';margin:0'); c.parentElement.querySelector('i').style.background = c.value; });
+    c.addEventListener('change', () => { vowEdit[c.dataset.vpick] = c.value; renderVowSheet(); });
+  });
 }
 function vowSave(){
   const text = ($('vowIn').value || '').trim(), m = vowMonth();
-  const val = { text, bg:vowEdit.bg, fg:vowEdit.fg, border:vowEdit.border, align:vowEdit.align, updatedAt:Date.now() };
+  const val = { text, bg:vowEdit.bg, fg:vowEdit.fg, border:vowEdit.border, weight:vowEdit.weight, updatedAt:Date.now() };
   vowData = { ...vowData, months:{ ...(vowData.months || {}), [m]: val } };
   vowEdit = null; renderVowSheet(); renderVow();
   vowRef().set({ months:{ [m]: val } }, { merge:true }).catch(err => { console.error(err); toast('다짐 저장 실패: ' + (err.code || err.message || '알 수 없음')); });

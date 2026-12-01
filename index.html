@@ -1204,7 +1204,7 @@
 
   /* 날짜는 동기화 줄 왼쪽 끝 */
   header .header-meta{ left:0; }
-  header .header-meta #todayLabel{ margin:0 auto 0 0; font-size:12.5px; white-space:nowrap; }
+  header .header-meta #todayLabel{ margin:0 auto 0 0; font-size:12.5px; white-space:nowrap; font-style:normal; font-family:var(--font-body); }
   @media (max-width:360px){ header .header-meta{ gap:7px; } header .header-meta #todayLabel{ font-size:11.5px; } }
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
@@ -1233,7 +1233,7 @@
     </div>
     <div class="header-meta">
       <span class="sub" id="todayLabel">따뜻한 하루를 기록해요</span>
-      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-c</span></div>
+      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-d</span></div>
       <button class="logout-link" id="themeBtn">테마</button>
       <button class="logout-link" id="logoutBtn">로그아웃</button>
     </div>

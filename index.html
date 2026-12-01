@@ -1180,6 +1180,8 @@
   .vs-pick{ position:relative; display:flex; align-items:center; gap:10px; border:1px solid #D9CDBB; border-radius:10px; padding:7px 10px; cursor:pointer; font-size:13px; color:#7A6A53; }
   .vs-pick i{ width:30px; height:30px; border-radius:8px; border:1px solid rgba(0,0,0,.12); flex:none; }
   .vs-pick input{ position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; border:none; padding:0; }
+  .lg-fxbtn{ text-align:right; font:11.5px 'Noto Sans KR',sans-serif; color:#7A6A53; margin-top:4px; }
+  .lg-fxbtn u{ cursor:pointer; }
   .vs-opt{ display:flex; gap:6px; }
   .vs-opt span{ border:1px solid #D9CDBB; border-radius:7px; padding:5px 12px; font-size:12.5px; cursor:pointer; }
   .vs-opt .on{ background:#FFE3A3; border-color:#BFAF9B; }
@@ -1213,7 +1215,7 @@
       <div class="sub" id="todayLabel">따뜻한 하루를 기록해요</div>
     </div>
     <div class="header-meta">
-      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.36-c</span></div>
+      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.36-d</span></div>
       <button class="logout-link" id="logoutBtn">로그아웃</button>
     </div>
   </header>
@@ -2782,6 +2784,7 @@ function subscribeLedger(){
     if(d) lgSet = { cur:d.cur || '¥', base:d.base || '₩', rates:d.rates || {}, custom:d.custom || [] };
     renderLedger(); renderHome();
   }, err => console.error(err));
+  lgFxFetch();
 }
 function saveLgSet(){
   renderLedger(); renderHome();
@@ -2797,7 +2800,36 @@ function saveLg(e){
 function lgNum(n){ n = n || 0; return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 }); }
 function lgFmt(cur, n){ return `${cur}${lgNum(n)}`; }
 function lgCell(n){ return n >= 1000000 ? Math.round(n / 10000).toLocaleString() + '만' : Math.round(n).toLocaleString(); }
-function lgConv(e){ if(e.cur === lgSet.base) return e.amount; const r = Number(lgSet.rates[e.cur]); return r > 0 ? e.amount * r : null; }
+// ── 자동 환율: 유럽중앙은행(ECB) 기준 환율을 Frankfurter에서 하루 한 번 받아 기기에 보관 ──
+const LG_ISO = { '¥':'JPY', '₩':'KRW', '$':'USD', '€':'EUR', '£':'GBP', '元':'CNY', '฿':'THB', 'HK$':'HKD', 'A$':'AUD', 'C$':'CAD', 'S$':'SGD', 'NT$':'TWD', '₱':'PHP', '₫':'VND', 'Rp':'IDR', 'RM':'MYR', 'CHF':'CHF' };
+function lgIso(c){ return LG_ISO[c] || (/^[A-Z]{3}$/.test(c) ? c : null); }
+let lgFx = (() => { try{ return JSON.parse(localStorage.getItem('whale-fx') || 'null'); }catch(e){ return null; } })();   // {date, fetchedOn, rates:{KRW:..}} (EUR 기준)
+let lgFxBusy = false;
+function lgFxFetch(force){
+  if(lgFxBusy || (!force && lgFx && lgFx.fetchedOn === todayStr())) return;
+  lgFxBusy = true;
+  const urls = ['https://api.frankfurter.dev/v1/latest?base=EUR', 'https://api.frankfurter.app/latest?from=EUR'];
+  const tryAt = (i) => fetch(urls[i]).then(r => { if(!r.ok) throw new Error(r.status); return r.json(); })
+    .catch(err => { if(i + 1 < urls.length) return tryAt(i + 1); throw err; });
+  tryAt(0).then(j => {
+    if(!j || !j.rates) throw new Error('no rates');
+    lgFx = { date: j.date, fetchedOn: todayStr(), rates: { ...j.rates, EUR: 1 } };
+    try{ localStorage.setItem('whale-fx', JSON.stringify(lgFx)); }catch(e){}
+    renderLedger(); renderLgSheet();
+  }).catch(err => { console.warn('환율 불러오기 실패', err); if(force) toast('환율을 불러오지 못했어요. 직접 입력해 주세요', 3000); })
+    .finally(() => { lgFxBusy = false; });
+}
+// 1 c = ? 기준통화 (자동)
+function lgAutoRate(c){
+  if(!lgFx || !lgFx.rates) return null;
+  const a = lgIso(c), b = lgIso(lgSet.base);
+  if(!a || !b || !lgFx.rates[a] || !lgFx.rates[b]) return null;
+  return lgFx.rates[b] / lgFx.rates[a];
+}
+// 직접 입력한 환율이 있으면 그것을, 없으면 자동 환율
+function lgRate(c){ const m = Number(lgSet.rates[c]); return m > 0 ? m : lgAutoRate(c); }
+function lgRateFmt(r){ return r >= 100 ? r.toFixed(1) : r >= 1 ? r.toFixed(3) : r.toPrecision(4); }
+function lgConv(e){ if(e.cur === lgSet.base) return e.amount; const r = lgRate(e.cur); return r > 0 ? e.amount * r : null; }
 // 보기 통화 기준 금액 (다른 통화는 null)
 function lgView(e){ return lgSet.cur === 'ALL' ? lgConv(e) : (e.cur === lgSet.cur ? e.amount : null); }
 function lgViewCur(){ return lgSet.cur === 'ALL' ? lgSet.base : lgSet.cur; }
@@ -2848,7 +2880,9 @@ function renderLedger(){
   const noteMiss = () => {
     if(lgSet.cur !== 'ALL') return '';
     const miss = [...new Set(list.filter(e => lgConv(e) == null).map(e => e.cur))];
-    return miss.length ? `<div class="lg-note">환율 미설정: ${esc(miss.join(' '))} (제외됨) · <u data-act="lgSheet">환율 입력</u></div>` : '';
+    const used = [...new Set(list.map(e => e.cur))].filter(c => c !== lgSet.base && lgRate(c));
+    const src = used.length ? `<div class="lg-foot" style="margin-top:2px">환율 ${used.map(c => `1${esc(c)}=${esc(lgSet.base)}${lgRateFmt(lgRate(c))}${Number(lgSet.rates[c]) > 0 ? '(직접)' : ''}`).join(' · ')}${lgFx && used.some(c => !(Number(lgSet.rates[c]) > 0)) ? ` · 자동: 유럽중앙은행 ${esc(lgFx.date.slice(5).replace('-', '/'))} 기준` : ''}</div>` : '';
+    return src + (miss.length ? `<div class="lg-note">환율 없음: ${esc(miss.join(' '))} (제외됨) · <u data-act="lgSheet">환율 입력</u></div>` : '');
   };
   const foot = () => {
     const tot = lgSum(list);
@@ -2898,8 +2932,9 @@ function renderLgSheet(){
   el.innerHTML = `<div class="lg-sheet-box"><div class="lg-sh-t">통화 · 환율</div>
     <div class="field-lab">기준 통화 (전체 환산에 쓰는 통화)</div>
     <select id="lgsBase" class="tr-field" style="width:100%">${curs.map(c => `<option${c === lgSet.base ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
-    <div class="field-lab" style="margin-top:14px">환율 (직접 입력한 값만 사용)</div>
-    <div id="lgsRates">${curs.filter(c => c !== lgSet.base).map(c => `<div class="lg-rate">1 ${esc(c)} = <input type="text" inputmode="decimal" data-cur="${escA(c)}" value="${escA(lgSet.rates[c] || '')}" placeholder="0"> <span class="lgsb">${esc(lgSet.base)}</span></div>`).join('')}</div>
+    <div class="field-lab" style="margin-top:14px">환율 · 비워두면 자동 (유럽중앙은행 기준${lgFx ? ', ' + esc(lgFx.date.slice(5).replace('-', '/')) : ''})</div>
+    <div id="lgsRates">${curs.filter(c => c !== lgSet.base).map(c => { const a = lgAutoRate(c); return `<div class="lg-rate">1 ${esc(c)} = <input type="text" inputmode="decimal" data-cur="${escA(c)}" value="${escA(lgSet.rates[c] || '')}" placeholder="${a ? '자동 ' + lgRateFmt(a) : '직접 입력'}"> <span class="lgsb">${esc(lgSet.base)}</span></div>`; }).join('')}</div>
+    <div class="lg-fxbtn"><u data-lgs="fx">자동 환율 새로 받기</u></div>
     <div class="field-lab" style="margin-top:14px">통화 추가 (기호 1~4자)</div>
     <div class="lg-rate"><input type="text" id="lgsNew" maxlength="4" placeholder="예: £, ฿, 元"><button class="tr-addbtn" data-lgs="add" type="button">+</button></div>
     ${(lgSet.custom || []).length ? `<div class="lg-chips">${lgSet.custom.map(c => `<span>${esc(c)} <b data-lgs="del" data-c="${escA(c)}">✕</b></span>`).join('')}</div>` : ''}
@@ -2916,6 +2951,7 @@ $('lgSheet').addEventListener('click', (ev) => {
   if(!t){ if(ev.target === $('lgSheet')) { lgSheetOpen = false; renderLgSheet(); } return; }
   const k = t.dataset.lgs;
   if(k === 'close'){ lgSheetOpen = false; return renderLgSheet(); }
+  if(k === 'fx'){ lgReadSheet(); return lgFxFetch(true); }
   if(k === 'save'){ lgReadSheet(); lgSheetOpen = false; if(lgSet.cur === lgSet.base) lgAddCur = lgSet.cur; return saveLgSet(); }
   if(k === 'add'){
     lgReadSheet();
@@ -2939,7 +2975,7 @@ function lgAct(act, el){
     case 'lgSub': lgSub = el.dataset.k; return renderLedger();
     case 'lgMenu': lgMenu = !lgMenu; return renderLedger();
     case 'lgMenuClose': lgMenu = false; return renderLedger();
-    case 'lgCur': lgMenu = false; lgSet.cur = el.dataset.v; lgAddCur = lgViewCur(); return saveLgSet();
+    case 'lgCur': lgMenu = false; lgSet.cur = el.dataset.v; lgAddCur = lgViewCur(); if(lgSet.cur === 'ALL') lgFxFetch(); return saveLgSet();
     case 'lgSheet': lgMenu = false; lgSheetOpen = true; return renderLedger();
     case 'lgSelDay': lgSel = el.dataset.date; return renderLedger();
     case 'lgPickDate': return openDatePicker(lgSel, d => { lgSel = d; lgMonth = d.slice(0, 7); renderLedger(); });
@@ -2985,7 +3021,8 @@ function renderHomeLedger(){
 // ===== 이달의 다짐 =====
 const VOW_BG = [['#FFEBB8','#EBD39A'],['#F8DCDC','#E5B9B9'],['#DDEBF3','#9DB8C9'],['#E2EDD9','#B5C9A3'],['#EADFF2','#C9B5D9'],['#FFFBEF','#D9CDBB']];
 const VOW_FG = ['#5a5046','#2F2B27','#B6432E','#3F5A6B','#4A5E3C','#7A4E8C'];
-const VOW_DEF = { bg:'#FFEBB8', fg:'#5a5046', border:'solid', weight:'normal' };
+const VOW_DEF = { bg:'#FFEBB8', fg:'#5a5046', border:'solid', weight:'normal', size:'m' };
+const VOW_SIZE = { s:13, m:14.5, l:16.5, xl:19 };
 let vowData = { months:{} }, unsubscribeVow = null, vowEdit = null;
 function vowRef(){ return db.collection('users').doc(currentUser.uid).collection('meta').doc('vow'); }
 function vowMonth(){ return todayStr().slice(0, 7); }
@@ -3006,7 +3043,7 @@ function subscribeVow(){
 // 직접 고른 배경색은 조금 어둡게 해서 테두리색으로 씀
 function vowDarken(hex, k){ const n = parseInt((hex || '#FFEBB8').slice(1), 16); const f = c => Math.max(0, Math.round(c * k)).toString(16).padStart(2, '0'); return '#' + f(n >> 16) + f((n >> 8) & 255) + f(n & 255); }
 function vowBorder(v){ const f = VOW_BG.find(x => x[0].toLowerCase() === (v.bg || '').toLowerCase()); const b = f ? f[1] : vowDarken(v.bg, .82); return v.border === 'none' ? 'none' : `1.5px ${v.border === 'dashed' ? 'dashed' : 'solid'} ${b}`; }
-function vowStyle(v){ return `background:${v.bg};color:${v.fg};border:${vowBorder(v)};font-weight:${v.weight === 'bold' ? 700 : 400}`; }
+function vowStyle(v){ return `background:${v.bg};color:${v.fg};border:${vowBorder(v)};font-weight:${v.weight === 'bold' ? 700 : 400};font-size:${VOW_SIZE[v.size] || 14.5}px`; }
 function renderVow(){
   const el = $('vowBox'); if(!el) return;
   const v = vowCur();
@@ -3024,6 +3061,7 @@ function renderVowSheet(){
   sh.innerHTML = `<div class="vow-sheet"><div class="vs-t">이번 달 다짐</div>
     <input id="vowIn" type="text" maxlength="80" placeholder="예: 하루 한 줄이라도 쓰기" value="${escapeAttr(keep)}">
     <div class="vs-cols"><div><div class="vs-lab">배경색</div>${pick('bg')}</div><div><div class="vs-lab">글자색</div>${pick('fg')}</div></div>
+    <div class="vs-lab">글자 크기</div><div class="vs-opt">${opt('size','s','작게')}${opt('size','m','보통')}${opt('size','l','크게')}${opt('size','xl','아주 크게')}</div>
     <div class="vs-lab">글자 굵기</div><div class="vs-opt">${opt('weight','normal','보통')}<span class="${v.weight === 'bold' ? 'on' : ''}" data-vk="weight" data-vv="bold" style="font-weight:700">굵게</span></div>
     <div class="vs-lab">테두리</div><div class="vs-opt">${opt('border','solid','실선')}${opt('border','dashed','점선')}${opt('border','none','없음')}</div>
     <div class="vs-lab">미리보기</div><div class="vow-box" id="vowPrev" style="${vowStyle(v)};margin:0">${escapeHtml(keep || '이번 달 다짐')}</div>
@@ -3039,7 +3077,7 @@ function renderVowSheet(){
 }
 function vowSave(){
   const text = ($('vowIn').value || '').trim(), m = vowMonth();
-  const val = { text, bg:vowEdit.bg, fg:vowEdit.fg, border:vowEdit.border, weight:vowEdit.weight, updatedAt:Date.now() };
+  const val = { text, bg:vowEdit.bg, fg:vowEdit.fg, border:vowEdit.border, weight:vowEdit.weight, size:vowEdit.size, updatedAt:Date.now() };
   vowData = { ...vowData, months:{ ...(vowData.months || {}), [m]: val } };
   vowEdit = null; renderVowSheet(); renderVow();
   vowRef().set({ months:{ [m]: val } }, { merge:true }).catch(err => { console.error(err); toast('다짐 저장 실패: ' + (err.code || err.message || '알 수 없음')); });

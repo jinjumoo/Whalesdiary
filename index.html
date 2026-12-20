@@ -1242,7 +1242,7 @@
     </div>
     <div class="header-meta">
       <span class="sub" id="todayLabel">따뜻한 하루를 기록해요</span>
-      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-f</span></div>
+      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-g</span></div>
       <button class="logout-link" id="themeBtn">테마</button>
       <button class="logout-link" id="logoutBtn">로그아웃</button>
     </div>
@@ -1404,7 +1404,7 @@
     if(window.caches){
       caches.keys().then(ks => Promise.all(ks.filter(k => !k.startsWith('whale-diary-')).map(k => caches.delete(k)))).catch(()=>{});
     }
-    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(()=>{}); });
+    navigator.serviceWorker.register('sw.js').catch(()=>{});
   }catch(e){}
 })();
 
@@ -1543,7 +1543,7 @@ function setSyncStatus(text){
 
 function updateNetStatus(){
   if(!navigator.onLine) setSyncStatus('오프라인 · 연결되면 자동 동기화');
-  else if(currentUser) setSyncStatus('✓ 동기화됨');
+  else if(currentUser) setSyncStatus('동기화 중...');   // 실제 연결 여부는 다음 동기화 결과로 표시
 }
 window.addEventListener('offline', updateNetStatus);
 window.addEventListener('online', () => { setTimeout(updateNetStatus, 1500); });
@@ -1554,7 +1554,8 @@ function subscribeEntries(){
     entries = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
     renderAll();
     maybeRestoreDraft();
-    setSyncStatus(navigator.onLine ? (snapshot.metadata.hasPendingWrites ? '동기화 대기 중…' : '✓ 동기화됨') : '오프라인 · 연결되면 자동 동기화');
+    const md = snapshot.metadata;
+    setSyncStatus((!navigator.onLine || md.fromCache) ? '오프라인 · 연결되면 자동 동기화' : (md.hasPendingWrites ? '동기화 대기 중…' : '✓ 동기화됨'));
   }, (err)=>{
     console.error(err);
     setSyncStatus('동기화 오류');
@@ -3455,13 +3456,11 @@ function renderTrashList(){
 
   el.querySelectorAll('[data-restore]').forEach(btn => {
     btn.onclick = async () => {
-      try{
-        await entriesCollection().doc(btn.dataset.restore).update({ deletedAt: null });
-        toast('복원되었어요 🌼');
-      }catch(err){
+      entriesCollection().doc(btn.dataset.restore).update({ deletedAt: null }).catch(err => {
         console.error(err);
         toast('복원에 실패했어요');
-      }
+      });
+      toast('복원되었어요 🌼');
     };
   });
 
@@ -3469,13 +3468,11 @@ function renderTrashList(){
   if(emptyBtn){
     emptyBtn.onclick = async () => {
       if(!confirm('휴지통을 완전히 비울까요? 삭제한 일기는 복구할 수 없어요.')) return;
-      try{
-        await Promise.all(trashedEntries().map(e => entriesCollection().doc(e.id).delete()));
-        toast('휴지통을 비웠어요');
-      }catch(err){
+      Promise.all(trashedEntries().map(e => entriesCollection().doc(e.id).delete())).catch(err => {
         console.error(err);
         toast('휴지통 비우기에 실패했어요');
-      }
+      });
+      toast('휴지통을 비웠어요');
     };
   }
 }

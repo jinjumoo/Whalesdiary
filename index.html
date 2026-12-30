@@ -892,6 +892,15 @@
   .chip{ padding:5px 12px; border:1.5px solid #D9CDBB; border-radius:14px; font-size:12px; color:#7A6A53; text-decoration:none !important; }
   .chip.active{ background:#FFE3A3; border-color:#BFAF9B; color:var(--ink); font-weight:500; }
   .month-head{ font-size:14px; color:#7A6A53; padding:6px 2px; }
+  .year-fold, .month-fold{ display:flex; align-items:baseline; gap:10px; width:100%; background:none; border:none; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+  .year-fold{ padding:15px 2px; border-top:1px solid #BFAF9B; color:var(--ink); }
+  .year-fold b{ font-family:var(--font-head); font-weight:500; font-size:19px; }
+  .month-fold{ padding:11px 2px 11px 14px; border-top:1px solid #E6DCC9; color:var(--ink); font-family:var(--font-body); font-size:15px; }
+  .year-fold span, .month-fold span{ font-family:var(--font-body); font-size:13px; color:#7A6A53; }
+  .year-fold svg, .month-fold svg{ margin-left:auto; align-self:center; flex:none; color:#7A6A53; }
+  .year-fold.open svg, .month-fold.open svg{ transform:rotate(180deg); }
+  .year-end{ border-top:1px solid #BFAF9B; }
+  .month-items{ padding-left:14px; }
   .entry-row{ display:flex; gap:14px; padding:12px 2px; border-top:1px solid #E6DCC9; cursor:pointer; }
   .entry-day{ width:34px; text-align:center; flex:none; }
   .entry-day b{ display:block; font-size:24px; line-height:1; color:var(--ink); }
@@ -913,6 +922,8 @@
   .sheet-card{ border:1.5px solid #BFAF9B; border-radius:18px; padding:18px 16px 14px; display:flex; flex-direction:column; gap:12px; }
   .sheet-date-row{ display:flex; justify-content:space-between; align-items:baseline; }
   .sheet-date{ font-size:20px; font-weight:700; color:var(--ink); }
+  .sheet-date-row #sheetDateLabel, .sheet-date-row .date-change{ white-space:nowrap; }
+  @media (max-width:375px){ .sheet-date-row #sheetDateLabel.with-year{ font-size:17px; } }
   .date-change{ position:relative; font-family:'Noto Sans KR',sans-serif; font-size:12px; color:#7A6A53; cursor:pointer; }
   .date-change input{ position:absolute; inset:0; opacity:0; width:100%; height:100%; border:none; cursor:pointer; }
   .sheet-card .field-lab{ margin:0; font-family:'Noto Sans KR',sans-serif; font-weight:400; font-size:12px; }
@@ -1246,7 +1257,7 @@
     </div>
     <div class="header-meta">
       <span class="sub" id="todayLabel">따뜻한 하루를 기록해요</span>
-      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-h</span></div>
+      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-i</span></div>
       <button class="logout-link" id="themeBtn">테마</button>
       <button class="logout-link" id="logoutBtn">로그아웃</button>
     </div>
@@ -1546,7 +1557,7 @@ function setSyncStatus(text){
 }
 
 function updateNetStatus(){
-  if(!navigator.onLine) setSyncStatus('오프라인 · 연결되면 자동 동기화');
+  if(!navigator.onLine) setSyncStatus('오프라인');
   else if(currentUser) setSyncStatus('동기화 중...');   // 실제 연결 여부는 다음 동기화 결과로 표시
 }
 window.addEventListener('offline', updateNetStatus);
@@ -1559,7 +1570,7 @@ function subscribeEntries(){
     renderAll();
     maybeRestoreDraft();
     const md = snapshot.metadata;
-    setSyncStatus((!navigator.onLine || md.fromCache) ? '오프라인 · 연결되면 자동 동기화' : (md.hasPendingWrites ? '동기화 대기 중…' : '✓ 동기화됨'));
+    setSyncStatus((!navigator.onLine || md.fromCache) ? '오프라인' : (md.hasPendingWrites ? '동기화 대기 중…' : '✓ 동기화됨'));
   }, (err)=>{
     console.error(err);
     setSyncStatus('동기화 오류');
@@ -2063,6 +2074,8 @@ function matchesFilter(e){
   return e.mood===activeFilter;
 }
 
+// 지난해 일기는 연도 → 월로 접어 둔다 (검색하거나 기분·태그를 고르면 접지 않고 모두 보여줌)
+const openFolds = new Set();   // 펼친 연도('2026')와 월('2026-12')
 function renderList(){
   const list = $('entryList');
   const q = searchQuery.trim().toLowerCase();
@@ -2081,11 +2094,26 @@ function renderList(){
   }
 
   const days = ['일','월','화','수','목','금','토'];
-  let html = '', lastMonth = '';
+  const fold = !q && activeFilter === 'all', thisYear = todayStr().slice(0, 4);
+  const counts = {};
+  if(fold) sorted.forEach(e => { [4, 7].forEach(n => { const k = e.date.slice(0, n); counts[k] = (counts[k] || 0) + 1; }); });
+  const foldRow = (cls, key, name, cnt) => `<button type="button" class="${cls}${openFolds.has(key) ? ' open' : ''}" data-fold="${key}" aria-expanded="${openFolds.has(key)}">${name}<span>${cnt}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>`;
+  let html = '', lastMonth = '', lastYearKey = '', lastMonthKey = '', inItems = false;
   sorted.forEach(e=>{
+    const yk = e.date.slice(0, 4), mk = e.date.slice(0, 7), past = fold && yk < thisYear;
+    if(past){
+      if(mk !== lastMonthKey && inItems){ html += '</div>'; inItems = false; }
+      if(yk !== lastYearKey){ html += foldRow('year-fold', yk, `<b>${yk}년</b>`, `일기 ${counts[yk]}편`); lastYearKey = yk; }
+      if(!openFolds.has(yk)) return;
+      if(mk !== lastMonthKey){
+        html += foldRow('month-fold', mk, `${Number(mk.slice(5))}월`, `${counts[mk]}편`); lastMonthKey = mk;
+        if(openFolds.has(mk)){ html += '<div class="month-items">'; inItems = true; }
+      }
+      if(!openFolds.has(mk)) return;
+    }
     const d = new Date(e.date + 'T00:00:00');
     const month = `${d.getFullYear()}년 ${d.getMonth()+1}월`;
-    if(month !== lastMonth){ html += `<div class="month-head">${month}</div>`; lastMonth = month; }
+    if(!past && month !== lastMonth){ html += `<div class="month-head">${month}</div>`; lastMonth = month; }
     const meta = [...(e.tags||[]).map(t=>'#'+escapeHtml(t)), e.photo ? '사진 1' : ''].filter(Boolean).join(' · ');
     const badge = e.isTrip ? `<span class="tr-badge">✈ ${escapeHtml(e.tripName||'여행')}${e.dayNo ? ' · '+e.dayNo+'일차' : ''}</span>` : '';
     html += `
@@ -2098,7 +2126,13 @@ function renderList(){
         </div>
       </div>`;
   });
+  if(inItems) html += '</div>';
+  if(lastYearKey) html += '<div class="year-end"></div>';
   list.innerHTML = html;
+  list.querySelectorAll('[data-fold]').forEach(b => { b.onclick = () => {
+    const k = b.dataset.fold; openFolds.has(k) ? openFolds.delete(k) : openFolds.add(k);
+    renderList(); const again = list.querySelector(`[data-fold="${k}"]`); if(again) again.focus({ preventScroll:true });
+  }; });
   list.querySelectorAll('.entry-row').forEach(row => { row.onclick = () => row.dataset.trip ? openTripLog(row.dataset.trip, row.dataset.tdate) : openEditor(row.dataset.id); });
 }
 
@@ -2298,7 +2332,8 @@ function updateDateLabel(){
   const v = $('entryDate').value;
   const d = new Date(v + 'T00:00:00');
   const days = ['일','월','화','수','목','금','토'];
-  $('sheetDateLabel').textContent = isNaN(d) ? '' : `${d.getMonth()+1}월 ${d.getDate()}일 ${days[d.getDay()]}요일`;
+  $('sheetDateLabel').textContent = isNaN(d) ? '' : `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '년 '}${d.getMonth()+1}월 ${d.getDate()}일 ${days[d.getDay()]}요일`;
+  $('sheetDateLabel').classList.toggle('with-year', !isNaN(d) && d.getFullYear() !== new Date().getFullYear());
 }
 function updateCharCount(){
   $('charCount').textContent = `${mdPlain($('entryBody').value).length}자`;

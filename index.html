@@ -608,7 +608,7 @@
   }
   .mood-opt.sel{ border-bottom-color: var(--ink); opacity: 1; }
 
-  input[type=text], textarea{
+  input[type=text], textarea, .rich{
     width:100%;
     background: transparent;
     border: none;
@@ -620,8 +620,12 @@
     color: var(--ink);
     outline:none;
   }
-  input[type=text]:focus, textarea:focus{ border-bottom-color: var(--ink); }
-  textarea{ min-height: 150px; line-height:1.7; resize: none; overflow: hidden; }
+  input[type=text]:focus, textarea:focus, .rich:focus{ border-bottom-color: var(--ink); }
+  textarea, .rich{ min-height: 150px; line-height:1.7; resize: none; overflow: hidden; }
+  .rich{ white-space:pre-wrap; overflow-wrap:break-word; cursor:text; -webkit-user-select:text; user-select:text; }
+  .rich b, .rich strong{ font-weight:700; }
+  .rich i, .rich em{ font-style:normal; }
+  .rich:empty::before{ content:attr(data-placeholder); color:#C4B392; float:left; height:0; pointer-events:none; }
   input::placeholder, textarea::placeholder{ color: #C4B392; }
 
   .tag-input-row{ display:flex; gap:8px; }
@@ -831,7 +835,7 @@
   .week-bar span{ font-size:11px; color:var(--ink-soft); }
 
   /* 에디터: 줄 노트 느낌 */
-  textarea{
+  textarea, .rich{
     background-image: linear-gradient(to bottom, transparent 27px, #EFE4CF 27px, #EFE4CF 28px);
     background-size: 100% 28px;
     background-repeat: repeat-y;
@@ -1242,7 +1246,7 @@
     </div>
     <div class="header-meta">
       <span class="sub" id="todayLabel">따뜻한 하루를 기록해요</span>
-      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-g</span></div>
+      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-h</span></div>
       <button class="logout-link" id="themeBtn">테마</button>
       <button class="logout-link" id="logoutBtn">로그아웃</button>
     </div>
@@ -1363,7 +1367,7 @@
       <div class="field-lab">오늘의 기분</div>
       <div class="mood-pick" id="moodPick"></div>
       <input type="text" id="entryTitle" class="title-input" placeholder="오늘을 한 줄로 표현하면?">
-      <textarea id="entryBody" placeholder="오늘 있었던 일, 느낀 점을 자유롭게 적어보세요."></textarea>
+      <div id="entryBody" class="rich" contenteditable="true" role="textbox" aria-multiline="true" aria-label="일기 본문" data-placeholder="오늘 있었던 일, 느낀 점을 자유롭게 적어보세요."></div>
       <div class="sheet-attach">
         <input type="file" id="photoInput" accept="image/*" style="display:none;">
         <div id="photoArea">
@@ -1822,7 +1826,7 @@ function renderHome(){
   const todayEntry = active.find(e => e.date === ts);
   if(todayEntry){
     $('homeEntryMeta').textContent = '작성 완료';
-    $('homeEntryBody').innerHTML = `<div class="home-entry-title">${escapeHtml(todayEntry.title || '제목 없음')}</div><div class="home-entry-text">${escapeHtml((todayEntry.body || '').slice(0, 80))}</div><button class="home-btn" id="homeEntryBtn">이어서 쓰기</button>`;
+    $('homeEntryBody').innerHTML = `<div class="home-entry-title">${escapeHtml(todayEntry.title || '제목 없음')}</div><div class="home-entry-text">${mdHtml(mdCut(todayEntry.body, 80))}</div><button class="home-btn" id="homeEntryBtn">이어서 쓰기</button>`;
   } else {
     $('homeEntryMeta').textContent = '아직 작성 전';
     $('homeEntryBody').innerHTML = `<div class="home-entry-text">오늘은 어떤 하루였나요? 한 줄이라도 남겨보세요.</div><button class="home-btn" id="homeEntryBtn">일기 쓰기</button>`;
@@ -2064,7 +2068,7 @@ function renderList(){
   const q = searchQuery.trim().toLowerCase();
   const filtered = [...activeEntries(), ...tripLogEntries()].filter(matchesFilter).filter(e => {
     if(!q) return true;
-    return (e.title||'').toLowerCase().includes(q) || (e.body||'').toLowerCase().includes(q) || (e.tags||[]).some(t=>t.toLowerCase().includes(q)) || (e.tripName||'').toLowerCase().includes(q);
+    return (e.title||'').toLowerCase().includes(q) || mdPlain(e.body).toLowerCase().includes(q) || (e.tags||[]).some(t=>t.toLowerCase().includes(q)) || (e.tripName||'').toLowerCase().includes(q);
   });
   const sorted = [...filtered].sort((a,b)=> b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
 
@@ -2089,7 +2093,7 @@ function renderList(){
         <div class="entry-day"><b>${d.getDate()}</b><span>${days[d.getDay()]}</span></div>
         <div class="entry-main">
           <div class="entry-title">${escapeHtml(e.title || '제목 없음')}${badge}</div>
-          <div class="entry-preview">${escapeHtml(e.body || '')}</div>
+          <div class="entry-preview">${mdHtml(e.body)}</div>
           ${meta ? `<div class="entry-meta">${meta}</div>` : ''}
         </div>
       </div>`;
@@ -2098,8 +2102,79 @@ function renderList(){
   list.querySelectorAll('.entry-row').forEach(row => { row.onclick = () => row.dataset.trip ? openTripLog(row.dataset.trip, row.dataset.tdate) : openEditor(row.dataset.id); });
 }
 
+// ===== 굵게(Ctrl+B / ⌘B) =====
+// 저장은 글자 그대로, 굵은 부분만 **글자** 로 감싸 둔다. 화면에서는 ** 없이 굵게 보인다.
+const MD_BOLD = /\*\*([^*\n](?:[^\n]*?[^*\n])?)\*\*/g;
+function mdHtml(text){ return escapeHtml(text || '').replace(MD_BOLD, '<b>$1</b>'); }
+function mdPlain(text){ return (text || '').replace(MD_BOLD, '$1'); }
+function mdCut(text, n){   // 앞 n글자만 (굵은 글씨 중간에서 잘려도 ** 가 보이지 않게)
+  let left = n, out = '', last = 0;
+  const take = (str, b) => { const t = str.slice(0, left); left -= t.length; if(t) out += b ? '**' + t + '**' : t; };
+  for(const m of (text || '').matchAll(MD_BOLD)){ take(text.slice(last, m.index), false); take(m[1], true); last = m.index + m[0].length; }
+  take((text || '').slice(last), false);
+  return out;
+}
+// 쓰는 칸의 내용 → 저장할 글자
+function richRead(root){
+  const out = []; let started = false, pending = false, rawNl = false;
+  const nl = () => out.push({ nl:true });
+  const flush = () => { if(pending){ nl(); pending = false; } started = true; };
+  const isBold = (el, b) => {
+    if(/^(B|STRONG)$/.test(el.tagName)) b = true;
+    const w = el.style && el.style.fontWeight;
+    return w ? (w === 'bold' || w === 'bolder' || parseInt(w, 10) >= 600) : b;
+  };
+  const endBlock = () => { if(rawNl){ out.pop(); rawNl = false; } };   // 칸 끝의 줄바꿈 하나는 브라우저가 커서 자리로 넣은 것
+  const walk = (node, b) => node.childNodes.forEach(c => {
+    if(c.nodeType === 3){
+      c.data.split('\n').forEach((t, i) => {
+        if(i){ flush(); nl(); rawNl = true; }
+        if(t){ flush(); out.push({ t, b }); rawNl = false; }
+      });
+    } else if(c.nodeName === 'BR'){ flush(); nl(); rawNl = true; }
+    else if(c.nodeType === 1){
+      if(/^(DIV|P|LI|UL|OL|H[1-6]|BLOCKQUOTE|PRE)$/.test(c.tagName)){
+        if(started && !rawNl) nl();
+        pending = false; rawNl = false; started = true;
+        walk(c, isBold(c, b)); endBlock(); pending = true;
+      } else walk(c, isBold(c, b));
+    }
+  });
+  walk(root, false); endBlock();
+  let s = '', run = '';
+  const close = () => { s += run.trim() ? '**' + run + '**' : run; run = ''; };
+  out.forEach(x => { if(x.nl){ close(); s += '\n'; } else if(x.b) run += x.t; else { close(); s += x.t; } });
+  close();
+  return s;
+}
+// 저장된 글자 → 쓰는 칸
+function richWrite(root, text){
+  text = String(text || '').replace(/\r\n?/g, '\n');
+  root.innerHTML = mdHtml(text).replace(/\n/g, '<br>') + (text.endsWith('\n') ? '<br>' : '');
+}
+// 글상자(textarea)처럼 .value 로 읽고 쓸 수 있게 하고, 굵게 말고 다른 서식은 들어오지 않게 한다
+function setupRich(el){
+  Object.defineProperty(el, 'value', { configurable:true, get(){ return richRead(el); }, set(v){ richWrite(el, v); } });
+  el.addEventListener('keydown', (ev) => {
+    // 한글 자판에서는 ev.key 가 'ㅠ' 이므로 자판 위치(code)로 확인
+    if((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && (ev.code === 'KeyB' || ev.key === 'b' || ev.key === 'B')){
+      ev.preventDefault(); document.execCommand('bold');
+    } else if(ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229 && !ev.ctrlKey && !ev.metaKey){
+      ev.preventDefault(); document.execCommand('insertLineBreak');
+    }
+  });
+  el.addEventListener('beforeinput', (ev) => {
+    if(/^format/.test(ev.inputType) && ev.inputType !== 'formatBold') ev.preventDefault();
+  });
+  const plain = (dt) => { const t = (dt && dt.getData('text/plain') || '').replace(/\r\n?/g, '\n'); if(t) document.execCommand('insertText', false, t); };
+  el.addEventListener('paste', (ev) => { ev.preventDefault(); plain(ev.clipboardData); });
+  el.addEventListener('input', () => {      // 다 지우면 안내 문구를 다시 보이고, 새 글은 보통 굵기로 시작
+    if(el.childNodes.length && !el.textContent && el.value === ''){ el.innerHTML = ''; if(document.queryCommandState('bold')) document.execCommand('bold'); }
+  });
+}
+
 function autoGrowTextarea(el){
-  if(!el) return;
+  if(!el || el.isContentEditable) return;      // 굵게 되는 칸은 높이가 저절로 늘어남
   el.style.height = 'auto';
   el.style.height = el.scrollHeight + 'px';
 }
@@ -2226,8 +2301,9 @@ function updateDateLabel(){
   $('sheetDateLabel').textContent = isNaN(d) ? '' : `${d.getMonth()+1}월 ${d.getDate()}일 ${days[d.getDay()]}요일`;
 }
 function updateCharCount(){
-  $('charCount').textContent = `${$('entryBody').value.length}자`;
+  $('charCount').textContent = `${mdPlain($('entryBody').value).length}자`;
 }
+setupRich($('entryBody'));
 
 function openEditor(id, dateStr){
   editingId = id;
@@ -2314,7 +2390,7 @@ function maybeRestoreDraft(){
   const d = draftGet(DRAFT_ENTRY); if(!d) return;
   if(!(d.body || '').trim() && !(d.title || '').trim()) return draftDel(DRAFT_ENTRY);
   setTimeout(() => {
-    const ok = confirm(`쓰던 일기가 있어요 (${draftWhen(d)}에 보관, ${(d.body || '').length}자).\n이어서 쓸까요?\n\n[취소]를 누르면 보관본을 지워요.`);
+    const ok = confirm(`쓰던 일기가 있어요 (${draftWhen(d)}에 보관, ${mdPlain(d.body).length}자).\n이어서 쓸까요?\n\n[취소]를 누르면 보관본을 지워요.`);
     if(!ok) return draftDel(DRAFT_ENTRY);
     openEditor(d.id && entries.find(x => x.id === d.id) ? d.id : null, d.date);
     $('entryDate').value = d.date || $('entryDate').value;
@@ -2515,7 +2591,7 @@ function logHtml(t){
   return days.map((ds, i) => {
     const l = (t.logs || {})[ds];
     if(!l) return `<div class="tr-logcard empty-day" data-act="openLog" data-date="${ds}">${i + 1}일차 · ${fmtMD(ds)}<br><span class="tr-sm">＋ 이 날 기록하기</span></div>`;
-    return `<div class="tr-logcard" data-act="openLog" data-date="${ds}"><div class="tr-row2"><div><div class="tr-name" style="font-size:16px">${esc(l.title || '제목 없음')}</div><div class="tr-sm">${i + 1}일차 · ${fmtMD(ds)} ${moodEmoji(l.mood)}</div></div><img class="tr-whale" src="${WHALE_STAMP_SRC}" alt=""></div>${l.body ? `<div class="pv">${esc(l.body)}</div>` : ''}</div>`;
+    return `<div class="tr-logcard" data-act="openLog" data-date="${ds}"><div class="tr-row2"><div><div class="tr-name" style="font-size:16px">${esc(l.title || '제목 없음')}</div><div class="tr-sm">${i + 1}일차 · ${fmtMD(ds)} ${moodEmoji(l.mood)}</div></div><img class="tr-whale" src="${WHALE_STAMP_SRC}" alt=""></div>${l.body ? `<div class="pv">${mdHtml(l.body)}</div>` : ''}</div>`;
   }).join('');
 }
 
@@ -2702,13 +2778,12 @@ function renderTripSheet(){
       <div class="field-lab">이 날의 기분</div>
       <div class="mood-pick">${MOODS.map(m => `<div class="mood-opt${tripSheet.mood === m.key ? ' sel' : ''}" data-sact="mood" data-k="${m.key}"><span>${m.emoji}</span><small>${m.label}</small></div>`).join('')}</div>
       <input type="text" id="tlTitle" class="title-input" placeholder="오늘을 한 줄로 표현하면?" value="${escA(l ? l.title : '')}">
-      <textarea id="tlBody" style="min-height:200px;font-size:17px;padding:0 2px;border-bottom:none" placeholder="여행 중 있었던 일, 느낀 점을 적어보세요.">${esc(l ? l.body : '')}</textarea>
+      <div id="tlBody" class="rich" contenteditable="true" role="textbox" aria-multiline="true" aria-label="여행 기록 본문" style="min-height:200px;font-size:17px;padding:0 2px;border-bottom:none" data-placeholder="여행 중 있었던 일, 느낀 점을 적어보세요."></div>
       <div class="tr-box" style="margin:0"><div class="tr-sm">이 날의 지출</div>${exps.length ? `<div class="tr-row2"><b>${fmtMoney(t, total)}</b><span class="tr-sm">${esc(exps.map(x => x.text).join(' · '))}</span></div>` : `<div class="tr-sm">기록된 지출이 없어요</div>`}</div>
       <div class="tr-box" style="margin:0"><div class="tr-sm">이 날의 계획</div>${plans.length ? `<div style="font-size:14px;line-height:1.7;color:var(--ink)">${plans.map(p => `${p.done ? '✓' : '·'} ${esc(p.text)}`).join('<br>')}</div>` : `<div class="tr-sm">계획이 없어요</div>`}</div>
       <div class="sheet-foot"><button class="tr-link" data-sact="gotoTrip">여행으로 이동 ›</button>${l ? `<button class="delete-btn" data-sact="delLog">기록 삭제</button>` : '<span></span>'}</div>
     </div>`;
-    const ta = $('tlBody'); autoGrowTextarea(ta); ta.oninput = () => autoGrowTextarea(ta);
-    requestAnimationFrame(() => autoGrowTextarea(ta));
+    setupRich($('tlBody')); $('tlBody').value = (l && l.body) || '';
   }
   $('tripOverlay').classList.add('open');
   updateKbPad();
@@ -2725,7 +2800,7 @@ function openTripLog(tripId, ds){
   tripSheet = { mode:'log', id:tripId, date:ds, mood: l ? l.mood : 'happy' };
   const dr = draftGet(draftLogKey());
   if(dr && ((dr.body || '').trim() || (dr.title || '').trim()) && (dr.body !== (l ? l.body : '') || dr.title !== (l ? l.title : ''))){
-    if(confirm(`쓰던 여행 기록이 있어요 (${draftWhen(dr)}에 보관, ${(dr.body || '').length}자).\n이어서 쓸까요?\n\n[취소]를 누르면 보관본을 지워요.`)){
+    if(confirm(`쓰던 여행 기록이 있어요 (${draftWhen(dr)}에 보관, ${mdPlain(dr.body).length}자).\n이어서 쓸까요?\n\n[취소]를 누르면 보관본을 지워요.`)){
       tripSheet.mood = dr.mood || tripSheet.mood;
       renderTripSheet();
       $('tlTitle').value = dr.title || ''; $('tlBody').value = dr.body || ''; autoGrowTextarea($('tlBody'));
@@ -3293,6 +3368,18 @@ function updateKbPad(){
 }
 // 글상자 안에서 커서가 있는 줄의 아래쪽 위치(화면 기준 y)
 function caretBottomY(ta){
+  if(ta.isContentEditable){
+    const sel = window.getSelection(), top = ta.getBoundingClientRect().top + 28;
+    if(!sel.rangeCount || !ta.contains(sel.focusNode)) return top;
+    const r = document.createRange(); r.setStart(sel.focusNode, sel.focusOffset);
+    const rc = [...r.getClientRects()].pop();
+    if(rc && rc.height) return rc.bottom;
+    const n = sel.focusNode, at = n.childNodes[sel.focusOffset], pre = n.childNodes[sel.focusOffset - 1];
+    const box = (x) => { const q = document.createRange(); q.selectNode(x); return q.getBoundingClientRect(); };
+    if(at) return box(at).bottom || top;
+    if(pre) return (box(pre).bottom || top) + (pre.nodeName === 'BR' ? 28 : 0);
+    return n === ta ? top : (box(n).bottom || top);
+  }
   const cs = getComputedStyle(ta);
   const m = document.createElement('div');
   ['fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing','wordSpacing','textIndent','textTransform',
@@ -3335,7 +3422,7 @@ function keepFocusedVisible(el){
 // 여행 일기(tlBody)는 열 때마다 다시 만들어지므로 바깥 창에서 이벤트를 받는다
 $('tripOverlay').addEventListener('input', (ev) => { if(ev.target.id === 'tlBody'){ autoGrowTextarea(ev.target); keepCaretVisible(); } });
 $('tripOverlay').addEventListener('keyup', (ev) => { if(ev.target.id === 'tlBody') keepCaretVisible(); });
-$('tripOverlay').addEventListener('click', (ev) => { if(ev.target.id === 'tlBody') setTimeout(keepCaretVisible, 50); });
+$('tripOverlay').addEventListener('click', (ev) => { if(ev.target.closest('#tlBody')) setTimeout(keepCaretVisible, 50); });
 $('tripOverlay').addEventListener('focusin', (ev) => {
   if(ev.target.id === 'tlBody') [120, 350, 700].forEach(t => setTimeout(keepCaretVisible, t));
   else if(ev.target.matches('input')){ const el = ev.target; [120, 350, 700].forEach(t => setTimeout(() => keepFocusedVisible(el), t)); }

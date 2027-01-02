@@ -622,7 +622,7 @@
   }
   input[type=text]:focus, textarea:focus, .rich:focus{ border-bottom-color: var(--ink); }
   textarea, .rich{ min-height: 150px; line-height:1.7; resize: none; overflow: hidden; }
-  .rich{ white-space:pre-wrap; overflow-wrap:break-word; cursor:text; -webkit-user-select:text; user-select:text; }
+  .rich{ text-align:justify; white-space:pre-wrap; overflow-wrap:break-word; cursor:text; -webkit-user-select:text; user-select:text; }
   .rich b, .rich strong{ font-weight:700; }
   .rich i, .rich em{ font-style:normal; }
   .rich:empty::before{ content:attr(data-placeholder); color:#C4B392; float:left; height:0; pointer-events:none; }
@@ -1276,7 +1276,7 @@
     </div>
     <div class="header-meta">
       <span class="sub" id="todayLabel">따뜻한 하루를 기록해요</span>
-      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-j</span></div>
+      <div class="sync-status"><span id="syncStatus"></span><span style="margin-left:8px;opacity:.6">v10.37-k</span></div>
       <button class="logout-link" id="themeBtn">테마</button>
       <button class="logout-link" id="logoutBtn">로그아웃</button>
     </div>
